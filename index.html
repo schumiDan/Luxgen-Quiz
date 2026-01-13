@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quiz Cloud - 雲端多人互動測驗系統</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
+        body { font-family: 'Noto Sans TC', sans-serif; scroll-behavior: smooth; margin: 0; padding: 0; background-color: #f8fafc; }
+        
+        /* 導覽列：確保在 Google Sites 中擁有最高優先權 */
+        .app-nav { 
+            background: rgba(255, 255, 255, 0.98); 
+            backdrop-filter: blur(10px); 
+            z-index: 9999;
+            position: sticky;
+            top: 0;
+            border-bottom: 1px solid #e2e8f0;
+        }
+        
+        /* 針對 Google Sites 優化的上傳區域 */
+        .upload-wrapper {
+            position: relative;
+            width: 100%;
+            min-height: 240px;
+            cursor: pointer;
+            z-index: 10;
+        }
+        
+        /* 實際的視覺框 */
+        .upload-visual-box {
+            position: absolute;
+            inset: 0;
+            border: 3px dashed #cbd5e1;
+            border-radius: 1.5rem;
+            display: flex;
+            flex-col;
+            align-items: center;
+            justify-content: center;
+            background: #ffffff;
+            transition: all 0.2s ease-in-out;
+            pointer-events: none; /* 讓點擊穿透到下層的 input 或上層 label */
+            z-index: 5;
+        }
+        
+        /* 核心修復：讓 Input 填滿整個 Label 容器 */
+        #fileInput {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            opacity: 0;
+            cursor: pointer;
+            z-index: 20; /* 位於視覺框上方，確保觸發 */
+        }
+
+        .upload-wrapper:hover .upload-visual-box { border-color: #3b82f6; background-color: #f0f7ff; }
+        .upload-wrapper.drag-active .upload-visual-box { border-color: #3b82f6; background-color: #eff6ff; border-style: solid; }
+
+        .quiz-card { background: white; border-radius: 1.5rem; border: 1px solid #e2e8f0; padding: 2rem; margin-bottom: 2rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .quiz-option:hover { background-color: #f1f5f9; }
+        input[type="radio"]:checked + label { background-color: #eff6ff; border-color: #3b82f6; color: #1d4ed8; font-weight: 700; }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+    </style>
+</head>
+<body class="text-slate-800 min-h-screen pb-20 text-left">
+
+    <!-- 頂部導覽列 -->
+    <nav class="app-nav px-6 py-4">
+        <div class="max-w-6xl mx-auto flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center text-white font-black shadow-lg text-xl">Q</div>
+                <h1 class="text-2xl font-black tracking-tight">Quiz <span class="text-blue-600">Cloud</span></h1>
+            </div>
+            <div id="navTabs" class="flex bg-slate-100 p-1 rounded-xl">
+                <button id="tabBtnAdmin" class="px-6 py-2 rounded-lg text-sm font-bold transition-all bg-white shadow-sm text-blue-600">管理端</button>
+                <button id="tabBtnStudent" class="px-6 py-2 rounded-lg text-sm font-bold transition-all text-slate-500">學員端</button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- [管理端視圖] -->
+    <main id="viewAdmin" class="max-w-5xl mx-auto py-10 px-4 space-y-10">
+        <section class="bg-white rounded-3xl shadow-sm border border-slate-200 p-8 text-left">
+            <div class="flex items-center justify-between mb-8">
+                <div class="flex items-center gap-3">
+                    <div class="bg-blue-600 text-white w-8 h-8 rounded-full flex items-center justify-center font-bold">1</div>
+                    <h2 class="text-xl font-bold">上傳題庫檔案</h2>
+                </div>
+                <span id="loadStatusLabel" class="text-xs px-3 py-1 bg-slate-100 text-slate-400 rounded-full font-bold">READY</span>
+            </div>
+            
+            <!-- 重構後的上傳容器 -->
+            <label for="fileInput" id="dropZone" class="upload-wrapper block">
+                <input type="file" id="fileInput" accept=".docx,.pdf">
+                <div class="upload-visual-box">
+                    <div class="flex flex-col items-center p-6 text-center">
+                        <div class="w-16 h-16 bg-blue-50 text-blue-500 rounded-2xl flex items-center justify-center mb-4">
+                            <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path></svg>
+                        </div>
+                        <p class="text-lg font-bold text-slate-700">點擊此處或將檔案拖入</p>
+                        <p class="text-sm text-slate-400 mt-1">Google Sites 內嵌專用加強版</p>
+                    </div>
+                </div>
+            </label>
+
+            <div id="analysisPanel" class="mt-8 hidden animate-in fade-in duration-300">
+                <div class="grid grid-cols-1 md:grid-cols-4 gap-4 text-left">
+                    <div class="p-4 bg-slate-50 rounded-2xl overflow-hidden">
+                        <p class="text-xs font-bold text-slate-400 mb-1 uppercase">檔案名稱</p>
+                        <p id="fileNameDisplay" class="font-bold text-slate-700 truncate text-sm">--</p>
+                    </div>
+                    <div class="grid grid-cols-3 md:col-span-3 gap-4 text-center">
+                        <div class="p-4 bg-blue-50 rounded-2xl border border-blue-100"><p class="text-xs font-bold text-blue-400 mb-1">是非題</p><p id="countTF" class="text-2xl font-black text-blue-600">0</p></div>
+                        <div class="p-4 bg-emerald-50 rounded-2xl border border-emerald-100"><p class="text-xs font-bold text-emerald-400 mb-1">選擇題</p><p id="countMC" class="text-2xl font-black text-emerald-600">0</p></div>
+                        <div class="p-4 bg-purple-50 rounded-2xl border border-purple-100"><p class="text-xs font-bold text-purple-400 mb-1">問答題</p><p id="countSA" class="text-2xl font-black text-purple-600">0</p></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Step 2 設定 -->
+        <section class="bg-white rounded-3xl shadow-sm border border-slate-200 p-8 text-left">
+            <div class="flex items-center mb-8"><div class="bg-blue-600 text-white w-8 h-8 rounded-full flex items-center justify-center font-bold mr-3">2</div><h2 class="text-xl font-bold">出題數量設定</h2></div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
+                <div><label class="text-sm font-bold text-slate-500 mb-1 block">是非題數量</label><input type="number" id="inputTF" value="0" min="0" class="w-full bg-slate-50 border-2 border-transparent focus:border-blue-500 rounded-2xl px-5 py-4 font-bold outline-none"></div>
+                <div><label class="text-sm font-bold text-slate-500 mb-1 block">選擇題數量</label><input type="number" id="inputMC" value="0" min="0" class="w-full bg-slate-50 border-2 border-transparent focus:border-blue-500 rounded-2xl px-5 py-4 font-bold outline-none"></div>
+                <div><label class="text-sm font-bold text-slate-500 mb-1 block">問答題數量</label><input type="number" id="inputSA" value="0" min="0" class="w-full bg-slate-50 border-2 border-transparent focus:border-blue-500 rounded-2xl px-5 py-4 font-bold outline-none"></div>
+            </div>
+            
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div class="p-6 bg-slate-900 rounded-3xl text-white">
+                    <h4 class="font-bold mb-4 text-left">Word 下載</h4>
+                    <div class="flex gap-3">
+                        <button id="btnDlNoAns" class="flex-1 bg-white/10 py-4 rounded-xl font-bold hover:bg-white/20 transition-all">考卷版</button>
+                        <button id="btnDlWithAns" class="flex-1 bg-blue-600 py-4 rounded-xl font-bold hover:bg-blue-700 transition-all">解答版</button>
+                    </div>
+                </div>
+                <div class="p-6 bg-emerald-600 rounded-3xl text-white shadow-xl shadow-emerald-100 text-left">
+                    <h4 class="font-bold mb-4">多人互動測驗</h4>
+                    <button id="btnPublishRoom" class="w-full bg-white text-emerald-700 py-4 rounded-xl font-black shadow-lg transition-all active:scale-95">建立測驗房間代碼</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- 監控面板 -->
+        <section id="monitorArea" class="bg-white rounded-3xl shadow-sm border border-slate-200 p-8 hidden text-left animate-in zoom-in duration-300">
+            <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
+                <div class="text-left text-left"><h2 class="text-2xl font-black text-slate-800">房間監控中</h2><p class="text-slate-400 text-sm">提供房間代碼給學員開始測驗</p></div>
+                <div class="bg-slate-900 text-white px-8 py-5 rounded-2xl text-center min-w-[200px] shadow-2xl">
+                    <p class="text-[10px] uppercase text-slate-400 font-bold mb-1 tracking-widest text-center">Room Code</p>
+                    <p id="roomCodeDisplay" class="text-4xl font-black tracking-widest tabular-nums text-center">------</p>
+                </div>
+            </div>
+            <div class="border-t border-slate-100 pt-8">
+                <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
+                    <h3 class="font-bold text-lg text-left">繳卷名單 (<span id="submissionCount">0</span>)</h3>
+                    <div class="flex gap-2">
+                        <button id="btnExportSummary" class="text-blue-600 text-sm font-bold bg-blue-50 px-5 py-2.5 rounded-xl hover:bg-blue-100">成績總表</button>
+                        <button id="btnExportDetail" class="text-emerald-600 text-sm font-bold bg-emerald-50 px-5 py-2.5 rounded-xl hover:bg-emerald-100">作答明細</button>
+                    </div>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-sm">
+                        <thead class="border-b border-slate-100 text-slate-400 uppercase font-bold text-xs tracking-widest">
+                            <tr><th class="py-4 px-2">學員資訊</th><th class="py-4 text-center">得分</th><th class="py-4 text-right">時間</th><th class="py-4 text-right">操作</th></tr>
+                        </thead>
+                        <tbody id="monitorTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- [學員端視圖] -->
+    <main id="viewStudent" class="max-w-3xl mx-auto py-10 px-4 space-y-8 hidden">
+        <section id="studentLoginBox" class="bg-white rounded-[2rem] shadow-2xl border border-slate-100 p-10 space-y-8 text-center text-left">
+            <h2 class="text-3xl font-black text-slate-900">學員測驗登入</h2>
+            <div class="max-w-sm mx-auto space-y-4 text-left">
+                <input type="text" id="inpRoomCode" maxlength="6" placeholder="房間代碼" class="w-full text-center text-4xl font-black py-6 bg-slate-50 rounded-2xl outline-none border-2 border-transparent focus:border-blue-500 uppercase tracking-widest tabular-nums">
+                <div class="grid grid-cols-2 gap-3 text-left">
+                    <input type="text" id="inpDealer" placeholder="經銷商" class="px-4 py-3 bg-slate-50 rounded-xl outline-none border-2 border-transparent focus:border-blue-500 text-left">
+                    <input type="text" id="inpGarage" placeholder="服務廠" class="px-4 py-3 bg-slate-50 rounded-xl outline-none border-2 border-transparent focus:border-blue-500 text-left">
+                </div>
+                <div class="grid grid-cols-2 gap-3 text-left">
+                    <input type="text" id="inpJob" placeholder="職務" class="px-4 py-3 bg-slate-50 rounded-xl outline-none border-2 border-transparent focus:border-blue-500 text-left">
+                    <input type="text" id="inpName" placeholder="學員姓名" class="px-4 py-3 bg-slate-50 rounded-xl outline-none border-2 border-transparent focus:border-blue-500 text-left">
+                </div>
+                <button id="btnJoin" class="w-full bg-blue-600 text-white font-black py-5 rounded-2xl shadow-xl transition-all active:scale-95 hover:bg-blue-700">進入測驗</button>
+            </div>
+        </section>
+
+        <div id="quizAppView" class="hidden animate-in fade-in duration-500 text-left">
+            <div id="quizContainer" class="space-y-8 text-left"></div>
+            <div class="mt-16 text-center">
+                <button id="btnSubmitQuiz" class="bg-slate-900 text-white text-xl font-black py-6 px-20 rounded-full shadow-2xl transition-all">提交試卷並檢討</button>
+            </div>
+        </div>
+    </main>
+
+    <!-- Modals -->
+    <div id="modalDetail" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[11000] flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-2xl rounded-3xl shadow-2xl flex flex-col max-h-[90vh]">
+            <div class="p-6 border-b border-slate-100 flex justify-between items-center text-left">
+                <div class="text-left text-left"><h3 id="detName" class="text-xl font-black">--</h3><p id="detInfo" class="text-xs text-slate-400">--</p></div>
+                <button id="btnModalX" class="text-slate-400 p-2"><svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12"></path></svg></button>
+            </div>
+            <div id="detContent" class="p-6 overflow-y-auto custom-scrollbar text-left space-y-6"></div>
+            <div class="p-6 border-t border-slate-100 text-right"><button id="btnCloseModal" class="bg-slate-100 text-slate-600 px-8 py-3 rounded-2xl font-bold">關閉</button></div>
+        </div>
+    </div>
+
+    <div id="viewResult" class="hidden fixed inset-0 bg-slate-900/95 z-[12000] overflow-y-auto py-10 px-4 text-left">
+        <div class="max-w-3xl mx-auto bg-white rounded-[40px] shadow-2xl p-10 text-left relative">
+            <div class="text-center mb-10 pb-10 border-b border-slate-50 text-center">
+                <div class="w-20 h-20 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-6 text-center"><svg class="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg></div>
+                <h2 class="text-4xl font-black text-slate-900">測驗提交成功！</h2>
+                <div class="mt-8 text-center flex flex-col items-center"><p class="text-xs font-black text-slate-400 uppercase tracking-widest mb-1 text-center">Final Score</p><div id="finalScore" class="text-8xl font-black text-blue-600 tabular-nums text-center">0</div></div>
+            </div>
+            <div id="scoreDetails" class="space-y-6 text-left"></div>
+            <button onclick="window.location.reload()" class="mt-12 w-full bg-slate-900 text-white font-bold py-6 rounded-2xl shadow-xl transition-all">回到首頁</button>
+        </div>
+    </div>
+
+    <div id="loader" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm hidden flex items-center justify-center z-[50000]">
+        <div class="bg-white p-12 rounded-3xl shadow-2xl flex flex-col items-center text-center">
+            <div class="animate-spin rounded-full h-12 w-12 border-4 border-blue-600 border-t-transparent mb-4"></div>
+            <p class="font-black text-slate-700">系統處理中...</p>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, query, onSnapshot, addDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'quiz-cloud-refactored-v1';
+
+        const AppState = {
+            isLoaded: false,
+            allQuestions: { tf: [], mc: [], sa: [] },
+            currentSelection: null,
+            roomSubmissions: [],
+            currentRoomCode: '',
+            currentUser: null
+        };
+
+        const ui = {
+            loader: document.getElementById('loader'),
+            toggleLoader: (show) => ui.loader.classList.toggle('hidden', !show),
+            safeBind: (id, event, fn) => {
+                const el = document.getElementById(id);
+                if (el) el.addEventListener(event, (e) => { e.stopPropagation(); fn(e); });
+            }
+        };
+
+        // --- Parser ---
+        const Parser = {
+            isQStart: (l) => l.match(/^\(([OXox])\)/) || l.match(/^\(\s*[A-D]\s*\)/i) || l.match(/^第[一二三四五六七八九十百\d]+題[:：]?/),
+            parse: (text) => {
+                const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0);
+                const res = { tf: [], mc: [], sa: [] };
+                let sec = '';
+                for (let i = 0; i < lines.length; i++) {
+                    const l = lines[i];
+                    if (l.includes('是非題')) sec = 'tf';
+                    else if (l.includes('選擇題')) sec = 'mc';
+                    else if (l.includes('問答題')) sec = 'sa';
+                    if (sec === 'tf') {
+                        const m = l.match(/^\(([OXox])\)\s*(.+)$/);
+                        if (m) res.tf.push({ ans: m[1].toUpperCase(), q: m[2].trim() });
+                    } else if (sec === 'mc') {
+                        const m = l.match(/^\(\s*([A-D])\s*\)\s*(.+)$/i);
+                        if (m) {
+                            const ans = m[1].toUpperCase();
+                            res.mc.push({ ans, q: m[2].split('(A)')[0].trim(), full: m[2], options: m[2].match(/\([A-D]\)[^()]+/g) || [] });
+                        }
+                    } else if (sec === 'sa') {
+                        const m = l.match(/^第[一二三四五六七八九十百\d]+題[:：]?\s*(.*)$/);
+                        if (m) {
+                            let q = m[1].trim(), a = "", j = i + 1;
+                            if (!q && j < lines.length && !Parser.isQStart(lines[j])) { q = lines[j]; j++; }
+                            while (j < lines.length && !Parser.isQStart(lines[j]) && !lines[j].includes('是非題') && !lines[j].includes('選擇題') && !lines[j].includes('問答題')) {
+                                a += lines[j] + "\n"; j++;
+                            }
+                            i = j - 1; res.sa.push({ q: q.trim() || "問答題", ans: a.trim() || "參考題庫" });
+                        }
+                    }
+                }
+                return res;
+            }
+        };
+
+        const handleFile = async (file) => {
+            if (!file) return;
+            ui.toggleLoader(true);
+            try {
+                let text = '';
+                if (file.name.endsWith('.docx')) text = (await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value;
+                else if (file.name.endsWith('.pdf')) {
+                    const p = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+                    for (let i = 1; i <= p.numPages; i++) text += (await (await p.getPage(i)).getTextContent()).items.map(it => it.str).join(' ') + '\n';
+                }
+                AppState.allQuestions = Parser.parse(text);
+                AppState.isLoaded = true; AppState.currentSelection = null;
+                document.getElementById('fileNameDisplay').textContent = file.name;
+                document.getElementById('countTF').textContent = AppState.allQuestions.tf.length;
+                document.getElementById('countMC').textContent = AppState.allQuestions.mc.length;
+                document.getElementById('countSA').textContent = AppState.allQuestions.sa.length;
+                document.getElementById('analysisPanel').classList.remove('hidden');
+                document.getElementById('loadStatusLabel').textContent = "OK";
+            } catch (e) { alert("讀取錯誤"); } finally { ui.toggleLoader(false); }
+        };
+
+        // --- Core Init ---
+        const initApp = async () => {
+            // A. Auth
+            if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) await signInWithCustomToken(auth, __initial_auth_token);
+            else await signInAnonymously(auth);
+            onAuthStateChanged(auth, u => AppState.currentUser = u);
+
+            // B. Tabs
+            const switchV = (m) => {
+                document.getElementById('viewAdmin').classList.toggle('hidden', m !== 'admin');
+                document.getElementById('viewStudent').classList.toggle('hidden', m !== 'student');
+                const act = "px-6 py-2 rounded-lg text-sm font-bold transition-all bg-white shadow-sm text-blue-600";
+                const ina = "px-6 py-2 rounded-lg text-sm font-bold transition-all text-slate-500";
+                document.getElementById('tabBtnAdmin').className = m === 'admin' ? act : ina;
+                document.getElementById('tabBtnStudent').className = m === 'student' ? act : ina;
+            };
+            ui.safeBind('tabBtnAdmin', 'click', () => switchV('admin'));
+            ui.safeBind('tabBtnStudent', 'click', () => switchV('student'));
+
+            // C. File Drop & Input (iFrame Fix)
+            const fi = document.getElementById('fileInput');
+            const dz = document.getElementById('dropZone');
+            if (fi) {
+                fi.addEventListener('change', e => handleFile(e.target.files[0]));
+                // 強制攔截 iFrame 事件防止流失
+                ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(ev => {
+                    fi.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); });
+                    if (dz) dz.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); });
+                });
+                fi.addEventListener('drop', e => {
+                    if (e.dataTransfer.files.length > 0) handleFile(e.dataTransfer.files[0]);
+                });
+            }
+            if (dz) {
+                dz.addEventListener('dragover', () => dz.classList.add('active'));
+                dz.addEventListener('dragleave', () => dz.classList.remove('active'));
+                dz.addEventListener('drop', () => dz.classList.remove('active'));
+            }
+
+            // D. Quiz Setup
+            const getSel = () => {
+                const c = { tf: parseInt(document.getElementById('inputTF').value)||0, mc: parseInt(document.getElementById('inputMC').value)||0, sa: parseInt(document.getElementById('inputSA').value)||0 };
+                if (!AppState.isLoaded) return alert("請先上傳檔案"), null;
+                if (c.tf > AppState.allQuestions.tf.length || c.mc > AppState.allQuestions.mc.length || c.sa > AppState.allQuestions.sa.length) return alert("題數過多"), null;
+                if (AppState.currentSelection && JSON.stringify(AppState.currentSelection.counts) === JSON.stringify(c)) return AppState.currentSelection;
+                const smp = (arr, n) => [...arr].sort(() => 0.5 - Math.random()).slice(0, n);
+                AppState.currentSelection = { tf: smp(AppState.allQuestions.tf, c.tf), mc: smp(AppState.allQuestions.mc, c.mc), sa: smp(AppState.allQuestions.sa, c.sa), counts: c };
+                return AppState.currentSelection;
+            };
+
+            ui.safeBind('btnPublishRoom', 'click', async () => {
+                const s = getSel(); if (!s || (s.tf.length+s.mc.length+s.sa.length===0)) return;
+                ui.toggleLoader(true);
+                try {
+                    const code = Math.floor(100000 + Math.random() * 900000).toString();
+                    if (!AppState.currentUser) await signInAnonymously(auth);
+                    await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'quizRooms', code), { code, questions: s, ts: new Date().toISOString() });
+                    AppState.currentRoomCode = code;
+                    document.getElementById('roomCodeDisplay').textContent = code;
+                    document.getElementById('monitorArea').classList.remove('hidden');
+                    onSnapshot(collection(db, 'artifacts', appId, 'public', 'data', 'submissions'), (snap) => {
+                        const subs = []; snap.forEach(d => { if(d.data().code === code) subs.push({id: d.id, ...d.data()}); });
+                        AppState.roomSubmissions = subs; document.getElementById('submissionCount').textContent = subs.length;
+                        document.getElementById('monitorTableBody').innerHTML = subs.map(x => `
+                            <tr class="border-b border-slate-50 text-left">
+                                <td class="py-4 px-2"><b>${x.name}</b><br><small class="text-slate-400 font-bold uppercase">${x.dealer}/${x.garage}</small></td>
+                                <td class="py-4 text-center font-bold text-blue-600">${x.score}</td>
+                                <td class="py-4 text-right text-slate-400 text-xs">${new Date(x.ts).toLocaleTimeString()}</td>
+                                <td class="py-4 text-right"><button class="v-btn text-blue-600 font-bold hover:underline" data-id="${x.id}">檢視</button></td>
+                            </tr>`).join('');
+                        document.querySelectorAll('.v-btn').forEach(b => b.onclick = () => {
+                            const data = AppState.roomSubmissions.find(r => r.id === b.dataset.id);
+                            document.getElementById('detName').textContent = data.name;
+                            document.getElementById('detInfo').textContent = `${data.dealer} / ${data.garage} / ${data.jobTitle}`;
+                            let html = "";
+                            const rSet = (title, list, userAns) => {
+                                if(!list.length) return;
+                                html += `<h4 class="font-black text-blue-600 border-b pb-2 mb-4 text-xs">${title}</h4>`;
+                                list.forEach((it, i) => {
+                                    const u = userAns[i] || '未答', ok = u === it.ans;
+                                    html += `<div class="p-4 rounded-2xl border ${ok ? 'border-emerald-100 bg-emerald-50/20' : 'border-red-100 bg-red-50/20'} mb-4">
+                                        <p class="font-bold text-sm mb-2 text-left">${i+1}. ${it.q}</p>
+                                        <div class="grid grid-cols-2 gap-4 text-xs">
+                                            <div>回答: <b class="${ok?'text-emerald-600':'text-red-600'}">${u}</b></div>
+                                            <div>答案: <b class="text-emerald-700">${it.ans}</b></div>
+                                        </div></div>`;
+                                });
+                            };
+                            rSet("是非題", AppState.currentSelection.tf, data.ans_tf || []);
+                            rSet("選擇題", AppState.currentSelection.mc, data.ans_mc || []);
+                            if(AppState.currentSelection.sa.length) {
+                                html += `<h4 class="font-black text-slate-700 border-b pb-2 mb-4 text-xs">問答題</h4>`;
+                                AppState.currentSelection.sa.forEach((it, i) => html += `<div class="p-4 bg-slate-50 rounded-xl mb-4 text-left"><p class="font-bold text-sm mb-1">${i+1}. ${it.q}</p><p class="text-xs">學員回答: ${data.ans_sa?.[i]||'未答'}</p><p class="text-xs text-emerald-600 font-bold">標準解答: ${it.ans}</p></div>`);
+                            }
+                            document.getElementById('detContent').innerHTML = html;
+                            document.getElementById('modalDetail').classList.remove('hidden');
+                        });
+                    });
+                } catch (e) { alert("發布失敗"); } finally { ui.toggleLoader(false); }
+            });
+
+            // E. Student Quiz
+            ui.safeBind('btnJoin', 'click', async () => {
+                const c = document.getElementById('inpRoomCode').value.toUpperCase();
+                const d = document.getElementById('inpDealer').value.trim(), g = document.getElementById('inpGarage').value.trim(), j = document.getElementById('inpJob').value.trim(), n = document.getElementById('inpName').value.trim();
+                if(!c || !d || !g || !j || !n) return alert("資訊未填齊");
+                ui.toggleLoader(true);
+                try {
+                    const snap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'quizRooms', c));
+                    if(!snap.exists()) throw new Error("無效代碼");
+                    AppState.currentSelection = snap.data().questions; AppState.currentRoomCode = c;
+                    const cont = document.getElementById('quizContainer'); cont.innerHTML = "";
+                    const build = (t, list, type) => {
+                        if(!list.length) return;
+                        const h = document.createElement('h3'); h.className = "text-xl font-black mb-6 border-l-4 border-blue-600 pl-3 sticky top-[72px] bg-white/95 py-3 z-10 text-left"; h.textContent = t;
+                        cont.appendChild(h);
+                        list.forEach((it, idx) => {
+                            const div = document.createElement('div'); div.className = "quiz-card text-left";
+                            if(type==='sa') div.innerHTML = `<p class="font-bold mb-4 text-lg text-left">${idx+1}. ${it.q}</p><textarea name="sa_${idx}" class="w-full h-40 bg-slate-50 border-2 border-transparent rounded-2xl p-5 outline-none focus:border-blue-500 font-medium"></textarea>`;
+                            else if(type==='tf') div.innerHTML = `<p class="font-bold mb-4 text-lg text-left">${idx+1}. ${it.q}</p><div class="flex gap-4"><input type="radio" name="tf_${idx}" id="tf_${idx}_o" value="O" class="hidden"><label for="tf_${idx}_o" class="quiz-option flex-1 text-center py-5 border-2 rounded-2xl cursor-pointer font-black">O</label><input type="radio" name="tf_${idx}" id="tf_${idx}_x" value="X" class="hidden"><label for="tf_${idx}_x" class="quiz-option flex-1 text-center py-5 border-2 rounded-2xl cursor-pointer font-black">X</label></div>`;
+                            else div.innerHTML = `<p class="font-bold mb-4 text-lg text-left">${idx+1}. ${it.q}</p><div class="space-y-3">${it.options.map((opt, i) => { const l = ['A','B','C','D'][i]; return `<div class="relative"><input type="radio" name="mc_${idx}" id="mc_${idx}_${l}" value="${l}" class="hidden"><label for="mc_${idx}_${l}" class="quiz-option block px-6 py-4 border-2 rounded-2xl cursor-pointer font-medium text-left"><span class="font-black text-blue-600 mr-3">${l}</span> ${opt.replace(`(${l})`, "").trim()}</label></div>` }).join('')}</div>`;
+                            cont.appendChild(div);
+                        });
+                    };
+                    build("一、 是非題", AppState.currentSelection.tf, 'tf'); build("二、 選擇題", AppState.currentSelection.mc, 'mc'); build("三、 問答題", AppState.currentSelection.sa, 'sa');
+                    AppState.studentInfo = { dealer:d, garage:g, jobTitle:j, name:n };
+                    document.getElementById('studentLoginBox').classList.add('hidden');
+                    document.getElementById('quizAppView').classList.remove('hidden');
+                    window.scrollTo(0,0);
+                } catch(e) { alert(e.message); } finally { ui.toggleLoader(false); }
+            });
+
+            ui.safeBind('btnSubmitQuiz', 'click', async () => {
+                const { tf, mc, sa } = AppState.currentSelection;
+                let ok = 0; const a_tf = [], a_mc = [], a_sa = [], errs = [];
+                tf.forEach((q,i) => { const v = document.querySelector(`input[name="tf_${i}"]:checked`)?.value; a_tf.push(v||''); if(v===q.ans) ok++; else errs.push({t:'是非',i:i+1,q:q.q,u:v||'未答',c:q.ans}); });
+                mc.forEach((q,i) => { const v = document.querySelector(`input[name="mc_${i}"]:checked`)?.value; a_mc.push(v||''); if(v===q.ans) ok++; else errs.push({t:'選擇',i:i+1,q:q.q,u:v||'未答',c:q.ans}); });
+                sa.forEach((q,i) => a_sa.push(document.querySelector(`textarea[name="sa_${i}"]`).value || ''));
+                const score = Math.round((ok/(tf.length+mc.length))*100) || 0;
+                ui.toggleLoader(true);
+                try {
+                    await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'submissions'), { code: AppState.currentRoomCode, ...AppState.studentInfo, score, ans_tf: a_tf, ans_mc: a_mc, ans_sa: a_sa, ts: new Date().toISOString() });
+                    document.getElementById('finalScore').textContent = score;
+                    let h = `<div class="p-6 bg-blue-50 text-blue-700 rounded-2xl font-bold flex justify-between"><span>結果小結</span><span>答對：${ok}/${tf.length+mc.length} 題</span></div>`;
+                    if(errs.length>0) { h += `<h3 class="font-black mt-10 mb-4 text-red-600 text-left">錯題檢討</h3>`; errs.forEach(e => { h += `<div class="p-4 border-2 border-red-50 rounded-2xl mb-4 bg-white text-sm text-left"><p class="font-bold mb-1">${e.i}. ${e.q}</p><div class="grid grid-cols-2 gap-4"><div>回答: <b class="text-red-600">${e.u}</b></div><div>正確: <b class="text-emerald-600">${e.c}</b></div></div></div>`; }); }
+                    if(sa.length>0) { h += `<h3 class="font-black mt-10 text-left">問答題參考解答</h3>`; sa.forEach((q,i) => h += `<div class="p-4 bg-slate-50 rounded-2xl mb-4 text-sm text-left"><p class="font-bold mb-1 text-left">${i+1}. ${q.q}</p><p class="text-emerald-700 font-bold leading-relaxed text-left">${q.ans}</p></div>`); }
+                    document.getElementById('scoreDetails').innerHTML = h;
+                    document.getElementById('viewResult').classList.remove('hidden');
+                    window.scrollTo(0,0);
+                } catch(e) { alert("提交失敗"); } finally { ui.toggleLoader(false); }
+            });
+
+            // F. Export
+            const dlDoc = async (ans) => {
+                const s = getSyncSelection(); if(!s) return;
+                ui.toggleLoader(true);
+                try {
+                    const { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType } = docx;
+                    const body = [new Paragraph({ text: `Quiz Cloud - ${ans?'解答版':'考卷版'}`, heading: HeadingLevel.HEADING_1, alignment: AlignmentType.CENTER, spacing:{after:400} })];
+                    const addS = (t, list, type) => {
+                        if(!list.length) return;
+                        body.push(new Paragraph({ text: t, heading: HeadingLevel.HEADING_2, spacing:{before:400, after:100} }));
+                        list.forEach((q, i) => {
+                            body.push(new Paragraph({ children: [new TextRun({ text: `${i+1}. ${ans ? '('+q.ans+')' : '(  )'} ${type==='mc'?q.full:q.q}`, size: 24 })], spacing:{after:150} }));
+                            if(type==='sa') body.push(new Paragraph({ text: ans ? `解答：\n${q.ans}` : "", spacing:{after:ans?200:1200} }));
+                        });
+                    };
+                    addS("一、 是非題", s.tf, 'tf'); addS("二、 選擇題", s.mc, 'mc'); addS("三、 問答題", s.sa, 'sa');
+                    saveAs(await Packer.toBlob(new Document({ sections: [{ children: body }] })), `QuizCloud_${ans?'解答':'考卷'}.docx`);
+                } catch(e) { alert("下載失敗"); } finally { ui.toggleLoader(false); }
+            };
+            ui.safeBind('btnDlNoAns', 'click', () => dlDoc(false));
+            ui.safeBind('btnDlWithAns', 'click', () => dlDoc(true));
+
+            ui.safeBind('btnExportSummary', 'click', () => {
+                const s = AppState.roomSubmissions; if(!s.length) return alert("尚未有人繳卷");
+                let c = "經銷商,服務廠,職務,姓名,得分,時間\n";
+                s.forEach(x => c += `${x.dealer},${x.garage},${x.jobTitle},${x.name},${x.score},${new Date(x.ts).toLocaleString()}\n`);
+                saveAs(new Blob(["\ufeff"+c], { type:'text/csv;charset=utf-8' }), `成績報表_${AppState.currentRoomCode}.csv`);
+            });
+
+            ui.safeBind('btnExportDetail', 'click', () => {
+                const s = AppState.roomSubmissions, sel = AppState.currentSelection; if(!s.length || !sel) return alert("資料不足");
+                let h = "經銷商,服務廠,職務,姓名,得分";
+                sel.tf.forEach((_,i) => h += `,是非${i+1}(回),是非${i+1}(正)`);
+                sel.mc.forEach((_,i) => h += `,選${i+1}(回),選${i+1}(正)`);
+                sel.sa.forEach((_,i) => h += `,問答${i+1}(回),問答${i+1}(正)`);
+                let r = "\n";
+                s.forEach(x => {
+                    let row = `${x.dealer},${x.garage},${x.jobTitle},${x.name},${x.score}`;
+                    sel.tf.forEach((it,i) => row += `,${x.ans_tf?.[i]||""},${it.ans}`);
+                    sel.mc.forEach((it,i) => row += `,${x.ans_mc?.[i]||""},${it.ans}`);
+                    sel.sa.forEach((it,i) => row += `,"${(x.ans_sa?.[i]||"").replace(/"/g,'""')}","${(it.ans).replace(/"/g,'""')}"`);
+                    r += row + "\n";
+                });
+                saveAs(new Blob(["\ufeff"+h+r], { type:'text/csv' }), `作答明細表_${AppState.currentRoomCode}.csv`);
+            });
+
+            ui.safeBind('btnModalX', 'click', () => document.getElementById('modalDetail').classList.add('hidden'));
+            ui.safeBind('btnCloseModal', 'click', () => document.getElementById('modalDetail').classList.add('hidden'));
+        };
+
+        // --- Start ---
+        initApp();
+    </script>
+</body>
+</html>
